@@ -69,6 +69,30 @@ import Testing
         #expect(!String(decoding: raw, as: UTF8.self).contains("synthetic-"))
     }
 
+    @Test func legacyKeyMigratesOnlyOnceToTheSelectedProfile() {
+        let s = state()
+        let profile = s.activeCustomProfile!
+        s.defaults.removeObject(forKey: ModelProfileStore.migrationKey)
+        var keys = [ModelProfileStore.legacyKeyAccount: "synthetic-legacy-key"]
+        let migrated = ModelProfileStore.migrateLegacyKey(
+            defaults: s.defaults, profile: profile,
+            has: { keys[$0] != nil }, read: { keys[$0] },
+            save: { keys[$1] = $0; return true })
+        #expect(migrated)
+        #expect(keys[profile.keyAccount] == "synthetic-legacy-key")
+        #expect(ModelProfileStore.migrateLegacyKey(
+            defaults: s.defaults, profile: profile,
+            has: { keys[$0] != nil }, read: { keys[$0] },
+            save: { keys[$1] = $0; return true }) == false)
+
+        let second = ModelProfile(name: "Second")
+        #expect(ModelProfileStore.migrateLegacyKey(
+            defaults: s.defaults, profile: second,
+            has: { keys[$0] != nil }, read: { keys[$0] },
+            save: { keys[$1] = $0; return true }) == false)
+        #expect(keys[second.keyAccount] == nil)  // never mix another profile's key
+    }
+
     @Test func existingCustomSettingsMigrateToTheFirstProfile() {
         let suite = "ai.freefall.tests.custom-migration.\(UUID().uuidString)"
         let store = UserDefaults(suiteName: suite)!

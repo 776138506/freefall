@@ -483,6 +483,13 @@ final class AppState: ObservableObject {
         Theme.Buddy.speed = cursorSpeed  // didSet does not run in init
         overlay.drawing.setVisibleToModel(drawingsVisible)
         if !drawingOn { overlay.drawing.store.setPaused(true) }
+        if let profile = activeCustomProfile,
+           ModelProfileStore.migrateLegacyKey(defaults: d, profile: profile,
+                                              has: { KeychainStore.has(account: $0) },
+                                              read: { KeychainStore.read(account: $0) },
+                                              save: { KeychainStore.save($0, account: $1) }) {
+            AppState.keyPresence.clear()
+        }
     }
 
     /// macOS's own shortcut table and enabled keyboards (read-only preferences).
