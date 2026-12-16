@@ -77,6 +77,17 @@ import Testing
         #expect(local.contains("stay on this Mac"))
     }
 
+    @Test func customProviderDisclosesARemoteHostButNotLoopback() {
+        #expect(Disclosure.recipients(provider: "Custom", model: "Qwen/Qwen3-VL-32B-Instruct", liveProvider: nil,
+                                      openAIKey: false, customBaseURL: "https://api.siliconflow.cn/v1")
+            == ["Custom server at api.siliconflow.cn"])
+        #expect(Disclosure.recipients(provider: "Custom", model: "local-model", liveProvider: nil,
+                                      openAIKey: false, customBaseURL: "http://127.0.0.1:8000/v1").isEmpty)
+        #expect(Disclosure.notesRecipient(provider: "Custom", model: "m", localBaseURL: nil,
+                                          customBaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1")
+            == "Custom server at dashscope.aliyuncs.com")
+    }
+
     @Test func recipientsAreEveryCompanyThatGetsData() {
         // Planner, Live model and OpenAI (speech-to-text, safety check), once each.
         #expect(Disclosure.recipients(provider: "OpenAI", liveProvider: "openai-realtime:gpt-realtime", openAIKey: true) == ["OpenAI"])

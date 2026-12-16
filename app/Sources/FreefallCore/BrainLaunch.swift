@@ -13,6 +13,10 @@ public enum BrainLaunch {
         public let keyHint: String  // where to get a key, plain words
         /// Replays a fixed script without looking at the screen: dry run only.
         public var scripted: Bool { vendor == "fake" }
+        /// OpenAI-compatible servers may intentionally be keyless (for example
+        /// a server on this Mac). Their key field is optional, not a blocker.
+        public var requiresKey: Bool { keyAccount != nil && vendor != "openai-compatible" }
+        public var isCustom: Bool { vendor == "openai-compatible" }
     }
 
     /// What a change of provider, model or key does to a running setup.
@@ -39,6 +43,8 @@ public enum BrainLaunch {
         return requested
     }
 
+    public static let customProviderName = "Custom"
+
     public static let providers: [Provider] = [
         Provider(name: "OpenRouter", vendor: "openrouter", keyAccount: "OPENROUTER_API_KEY",
                  defaultModel: "google/gemini-3.1-flash-lite", keyHint: "One key for many models: openrouter.ai/keys"),
@@ -50,6 +56,8 @@ public enum BrainLaunch {
                  defaultModel: "gemini-3.1-flash-lite", keyHint: "aistudio.google.com/apikey"),
         Provider(name: "DeepSeek", vendor: "deepseek", keyAccount: "DEEPSEEK_API_KEY",
                  defaultModel: "deepseek-flash", keyHint: "platform.deepseek.com/api_keys"),
+        Provider(name: customProviderName, vendor: "openai-compatible", keyAccount: "OPENAI_COMPATIBLE_API_KEY",
+                 defaultModel: "", keyHint: "Any OpenAI-compatible /v1 service; API key optional for local servers"),
         Provider(name: "Local", vendor: "ollama", keyAccount: nil,
                  defaultModel: "qwen2.5vl:7b", keyHint: "Runs on this Mac with Ollama, no key needed"),
         Provider(name: ChatGPTPlan.providerName, vendor: "chatgpt", keyAccount: nil,
@@ -84,8 +92,12 @@ public enum BrainLaunch {
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
     /// with stale keys behind.
-    public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
+    public static func childEnvironment(base: [String: String], keys: [String: String],
+                                        providerEnvironment: [String: String] = [:]) -> [String: String] {
         var env = base
+        // Non-secret provider settings (currently the custom base URL) may be
+        // inherited by the child, but are never command-line arguments or logs.
+        for (k, v) in providerEnvironment where !v.isEmpty { env[k] = v }
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
@@ -109,9 +121,9 @@ public enum BrainLaunch {
     /// in the app are not pushed to it.
     public static func externalBrainNote(brainURL: String, provider name: String, keySaved: Bool) -> String {
         let p = provider(named: name)
-        var note = "Using the brain already running at \(brainURL)."
+        var note = trf("Using the brain already running at %@.", brainURL)
         if let account = p.keyAccount, keySaved {
-            note += " Your \(p.name) key is saved in Freefall, but this brain was started outside the app and uses its own environment (\(account))."
+            note += trf(" Your %@ key is saved in Freefall, but this brain was started outside the app and uses its own environment (%@).", p.name, account)
         }
         return note
     }
@@ -291,8 +303,9 @@ public enum BrainLaunch {
         throw LaunchError.notInstalled
     }
 
-    public static let notInstalledMessage =
-        "Freefall could not find its brain. In the Freefall folder, run: make app"
+    public static var notInstalledMessage: String {
+        tr("Freefall could not find its brain. In the Freefall folder, run: make app")
+    }
 
     /// Turn the tail of the brain's log into one plain sentence. `bundled`:
     /// the brain shipped inside the app, so the fix is a fresh download, not
@@ -301,24 +314,24 @@ public enum BrainLaunch {
         let t = logTail
         if bundled && (t.contains("No module named") || t.contains("ModuleNotFoundError")
             || t.contains("Library not loaded") || t.contains("code signature")) {
-            return "Freefall's built-in brain is damaged. Download Freefall again and replace the app."
+            return tr("Freefall's built-in brain is damaged. Download Freefall again and replace the app.")
         }
         if t.contains("No module named") || t.contains("ModuleNotFoundError") {
-            return "The brain's Python setup is incomplete. In the Freefall folder, run: make app"
+            return tr("The brain's Python setup is incomplete. In the Freefall folder, run: make app")
         }
         if t.contains("already in use") || t.contains("Address already in use") || t.contains("Errno 48") {
-            return "Port \(port) is taken by another program. Quit it, or change the brain URL in Settings."
+            return trf("Port %@ is taken by another program. Quit it, or change the brain URL in Settings.", "\(port)")
         }
         if t.contains("must be private") {
-            return "The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall"
+            return tr("The folder ~/.freefall is shared with other users. Run: chmod 700 ~/.freefall")
         }
         if t.contains("requires a different Python") || t.contains("SyntaxError") {
-            return "The brain needs Python 3.11 or newer. Run: make app"
+            return tr("The brain needs Python 3.11 or newer. Run: make app")
         }
         let last = t.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.last { !$0.isEmpty }
         if let last, !last.isEmpty {
-            return "The brain stopped: \(last.prefix(160))"
+            return trf("The brain stopped: %@", String(last.prefix(160)))
         }
-        return "The brain did not start. See ~/Library/Logs/Freefall/brain.log"
+        return tr("The brain did not start. See ~/Library/Logs/Freefall/brain.log")
     }
 }

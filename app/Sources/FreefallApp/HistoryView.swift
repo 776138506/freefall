@@ -1,4 +1,5 @@
 import FreefallClient
+import FreefallCore
 import SwiftUI
 
 /// History: tasks by day, each action with its six clocks
@@ -96,11 +97,11 @@ struct HistoryView: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
+                    Button(tr("Replay in Dry-run")) {
                         state.mode = .dryRun
                         state.ask(t.title, replay: true)  // never remembered: the title may be model text
                     }.buttonStyle(SecondaryButton())
-                    Button("Copy log") {
+                    Button(tr("Copy log")) {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(log, forType: .string)
@@ -135,7 +136,7 @@ struct HistoryView: View {
             }
             HStack(spacing: 4) {
                 Hatch().frame(width: 8, height: 8).clipShape(RoundedRectangle(cornerRadius: 2))
-                Text("Waited for you").font(T.caption).foregroundStyle(P.ink2)
+                Text(tr("Waited for you")).font(T.caption).foregroundStyle(P.ink2)
             }
         }
         .accessibilityHidden(true)

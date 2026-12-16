@@ -42,6 +42,14 @@ import Testing
         #expect(LiveProviders.forApp("gemini-live:gemini-4-live") == "gemini-live:gemini-4-live")
     }
 
+    @Test func appOffersOnlySupportedRealtimeBackendsAndTheirKeys() {
+        #expect(LiveProviders.appChoices.map(\.vendor) == ["gemini-live", "openai-realtime"])
+        #expect(LiveProviders.choice(for: "openai-realtime:gpt-realtime").name == "OpenAI Realtime")
+        #expect(LiveProviders.keyAccount(for: "openai-realtime:gpt-realtime") == "OPENAI_API_KEY")
+        #expect(LiveProviders.keyAccount(for: "gemini-live:gemini-4-live") == "GEMINI_API_KEY")
+        #expect(LiveProviders.choice(for: "qwen:omni").defaultSpec == LiveProviders.appDefault)
+    }
+
     @Test func readsTheSpeechModelTool() {
         let s = LocalSpeechModel.status(line: "whisper:turbo missing")
         #expect(s?.id == "whisper:turbo" && s?.state == .missing)

@@ -137,6 +137,14 @@ final class AppState: ObservableObject {
     static var memoryDirectory = MemoryStore.defaultDirectory
     static let shared = AppState(memory: MemoryStore(directory: memoryDirectory))
 
+    /// Immediate English / 简体中文 switch; the English source remains intact.
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            defaults.set(appLanguage.rawValue, forKey: "appLanguage")
+            L10n.language = appLanguage
+        }
+    }
+
     @Published var mode: InputMode {
         didSet {
             defaults.set(mode.rawValue, forKey: "mode")
@@ -153,6 +161,9 @@ final class AppState: ObservableObject {
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
     @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    /// OpenAI-compatible service used by the Custom provider. The API key is
+    /// separate and stays in the Keychain; this URL is not a secret.
+    @Published var customBaseURL: String { didSet { defaults.set(customBaseURL, forKey: "customBaseURL") } }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -374,6 +385,7 @@ final class AppState: ObservableObject {
         self.loginItem = loginItem
         self.microphones = microphones
         let d = store
+        appLanguage = AppLanguage(rawValue: d.string(forKey: "appLanguage") ?? "") ?? AppLanguage.preferred()
         // Not ⌃Space on a Mac where macOS switches the input source on it: the
         // default, and a saved ⌃Space once (the popover says so). Sample and
         // self-test settings keep the plain default.
@@ -390,6 +402,7 @@ final class AppState: ObservableObject {
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
         provider = d.string(forKey: "provider") ?? "OpenAI"
         model = d.string(forKey: "model") ?? "gpt-6-luna"
+        customBaseURL = d.string(forKey: "customBaseURL") ?? ""
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -444,6 +457,14 @@ final class AppState: ObservableObject {
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
+    var normalizedCustomBaseURL: String {
+        customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+    var brainProviderEnvironment: [String: String] {
+        BrainLaunch.provider(named: provider).isCustom && !normalizedCustomBaseURL.isEmpty
+            ? ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": normalizedCustomBaseURL] : [:]
+    }
 
     /// Voice flags for the brain we start (a brain someone else runs keeps its own).
     /// The voice is set to stay on this Mac: the Whisper server or a speech
@@ -476,7 +497,7 @@ final class AppState: ObservableObject {
     func recipients(includeLive: Bool) -> [String] {
         Disclosure.recipients(provider: provider, model: model, liveProvider: includeLive ? LiveProviders.forApp(liveProvider) : nil,
                               openAIKey: KeychainStore.has(account: "OPENAI_API_KEY"), localBaseURL: localBaseURL,
-                              voiceLocal: voiceStaysLocal)
+                              customBaseURL: normalizedCustomBaseURL, voiceLocal: voiceStaysLocal)
     }
 
     /// Where the Local (Ollama) model runs, as the brain will read it.
@@ -486,6 +507,9 @@ final class AppState: ObservableObject {
     /// its config file); nil for the company's own API. The onboarding key
     /// check sends the key there, as the brain will.
     func brainBaseURL(vendor: String) -> String? {
+        if vendor == "openai-compatible", BrainLaunch.provider(named: provider).isCustom {
+            return normalizedCustomBaseURL.isEmpty ? nil : normalizedCustomBaseURL
+        }
         let config = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/freefall/config.toml")
         return Disclosure.baseURL(vendor: vendor, env: ProcessInfo.processInfo.environment,
                                   configText: try? String(contentsOf: config, encoding: .utf8))
@@ -493,7 +517,8 @@ final class AppState: ObservableObject {
 
     /// Who receives per-app notes (the planner only), named like the disclosure.
     var notesRecipient: String? {
-        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL)
+        Disclosure.notesRecipient(provider: provider, model: model, localBaseURL: localBaseURL,
+                                  customBaseURL: normalizedCustomBaseURL)
     }
 
     var disclosureText: String {
@@ -571,11 +596,28 @@ final class AppState: ObservableObject {
                                              keySaved: account.map { KeychainStore.has(account: $0) } ?? false)
     }
 
+    /// Configuration that would make the Custom provider fail before a model
+    /// request. http is allowed only for this Mac unless the existing explicit
+    /// cleartext opt-in is set, matching the brain's check_base_url rule.
+    var providerConfigurationError: String? {
+        guard BrainLaunch.provider(named: provider).isCustom else { return nil }
+        if model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return tr("Enter the model ID for the custom provider.")
+        }
+        let allowCleartext = ProcessInfo.processInfo.environment["FREEFALL_ALLOW_CLEARTEXT_BASE_URL"] == "1"
+        if normalizedCustomBaseURL.isEmpty
+            || !KeyCheck.brainAllows(baseURL: normalizedCustomBaseURL, allowCleartext: allowCleartext) {
+            return tr("Enter a valid HTTPS base URL, such as https://provider.example/v1. HTTP is allowed only for this Mac.")
+        }
+        return nil
+    }
+
     /// Plain-words check before a real run: does the picked provider have a key?
     var missingKey: String? {
+        if let problem = providerConfigurationError { return problem }
         let p = BrainLaunch.provider(named: provider)
-        guard let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
-        return "\(p.name) needs a key. Paste it in Settings > Models."
+        guard p.requiresKey, let account = p.keyAccount, !KeychainStore.has(account: account) else { return nil }
+        return trf("%@ needs a key. Paste it in Settings > Models.", p.name)
     }
 
     var current: TaskRecord? { tasks.first { $0.state == "active" } }
@@ -594,6 +636,13 @@ final class AppState: ObservableObject {
         session?.close()
         session = nil
         brainReportsVoiceLocal = nil  // the next brain says for itself
+        if let problem = providerConfigurationError {
+            status = .unreachable(problem)
+            brainNote = problem
+            failPending(problem)
+            endLiveWithoutSession()
+            return
+        }
         // Nothing is captured or sent before the user accepted the disclosure.
         guard disclosureAccepted else {
             status = .off
@@ -602,7 +651,7 @@ final class AppState: ObservableObject {
             return
         }
         guard let url = BrainLaunch.sessionURL(brainURL) else {
-            let why = "Enter a valid ws:// or wss:// address in Settings > Brain."
+            let why = tr("Enter a valid ws:// or wss:// address in Settings > Brain.")
             status = .unreachable(why)
             brainNote = why
             failPending(why)
@@ -615,7 +664,7 @@ final class AppState: ObservableObject {
             openSession(at: url)
             return
         }
-        brainNote = brain.running ? nil : "Starting the brain"
+        brainNote = brain.running ? nil : tr("Starting the brain")
         ensureBrain(url.absoluteString) { [weak self] outcome in
             // A newer connect() owns the session now; this completion is stale.
             guard let self, self.connectionAttempt == attempt else { return }
@@ -643,6 +692,7 @@ final class AppState: ObservableObject {
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
+                          providerEnvironment: self.brainProviderEnvironment,
                           keys: { read(accounts) }, done: done)
     }
 
@@ -652,7 +702,7 @@ final class AppState: ObservableObject {
     private func endLiveWithoutSession() {
         guard live else { return }
         endLive(notify: false)
-        overlay.model.showError("No brain to talk to: Live is off")
+        overlay.model.showError(tr("No brain to talk to: Live is off"))
     }
 
     /// A key or the model changed: restart the brain we started so it picks them up.
@@ -772,8 +822,14 @@ final class AppState: ObservableObject {
         }
         s.events.liveState = { [weak self, weak s] l in
             guard let self, let s, self.session === s else { return }
-            self.liveDetail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
-            if !l.on && self.live { self.endLive(notify: false) }
+            let detail = l.error ?? l.provider.map { "\($0.split(separator: ":").last ?? "") · \(Int((l.fps ?? 1).rounded())) fps" }
+            self.liveDetail = detail
+            if !l.on && self.live {
+                self.endLive(notify: false)
+                // endLive normally clears the status. Keep a startup failure
+                // visible beside the off switch instead of silently losing it.
+                self.liveDetail = l.error
+            }
         }
         s.events.say = { [weak self] text in
             self?.demoSaid = text
@@ -875,6 +931,23 @@ final class AppState: ObservableObject {
 
     // MARK: - Live
 
+    func chooseLiveProvider(_ vendor: String) {
+        let next = LiveProviders.appChoices.first { $0.vendor == vendor }?.defaultSpec ?? LiveProviders.appDefault
+        guard liveProvider != next else { return }
+        liveProvider = next
+        liveDetail = nil
+        applyBrainSettings()
+    }
+
+    func setLiveModel(_ model: String) {
+        let choice = LiveProviders.choice(for: liveProvider)
+        let next = "\(choice.vendor):\(model.trimmingCharacters(in: .whitespacesAndNewlines))"
+        guard liveProvider != next else { return }
+        liveProvider = next
+        liveDetail = nil
+        applyBrainSettings()
+    }
+
     /// Live on: the mic streams continuously to the live model, which watches
     /// the screen and acts through the same safety gate and modes.
     func setLive(_ on: Bool) {
@@ -884,9 +957,24 @@ final class AppState: ObservableObject {
         // this Mac (the brain refuses it too), before asking for any consent.
         if voiceKeptLocal || voiceStaysLocal {
             wantsLive = false
-            overlay.model.showError("Voice stays on this Mac: Live is off")
+            let message = tr("Voice stays on this Mac: Live is off")
+            liveDetail = message
+            overlay.model.showError(message)
             return
         }
+        let liveSpec = LiveProviders.forApp(liveProvider)
+        let liveChoice = LiveProviders.choice(for: liveSpec)
+        // An external brain uses its own environment. For the brain this app
+        // starts, catch a missing key before opening the microphone and before
+        // the backend can repeatedly fail in the log.
+        if autoStartBrain, BrainLaunch.localEndpoint(brainURL) != nil, !keyIsSaved(liveChoice.keyAccount) {
+            wantsLive = false
+            let message = trf("%@ needs %@. Add it in Settings > Models.", liveChoice.name, liveChoice.keyAccount)
+            liveDetail = message
+            overlay.model.showError(message)
+            return
+        }
+        liveDetail = nil
         // The Live model's company must be in what the user accepted; if it
         // is new, ask first (accepting turns Live on). No audio or frame before.
         guard consent.covers(recipients(includeLive: true)) else {
@@ -904,11 +992,11 @@ final class AppState: ObservableObject {
         }
         mic.deviceID = chosenMicrophone
         do { try mic.start() } catch {
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(tr("Microphone unavailable"))
             return
         }
         live = true
-        liveDetail = "Starting"
+        liveDetail = tr("Starting")
         if let session, status == .connected { session.startLive(provider: LiveProviders.forApp(liveProvider)) } else if status != .connecting { connect() }
         overlay.model.set(state: .listening)
     }
@@ -942,7 +1030,7 @@ final class AppState: ObservableObject {
             listening = true
             overlay.model.set(state: .listening)
         } catch {
-            overlay.model.showError("Microphone unavailable")
+            overlay.model.showError(tr("Microphone unavailable"))
         }
     }
 
@@ -1105,24 +1193,25 @@ extension Step {
     static func words(for line: String) -> String {
         guard let c = CommandParser.parse(line)?.command else { return line }
         switch c {
-        case .type(let t): return "Typed \"\(t)\""
-        case .click: return "Clicked"
-        case .double: return "Double-clicked"
-        case .press(let k): return "Pressed \(k.joined(separator: "+"))"
-        case .scroll: return "Scrolled"
-        case .drag: return "Dragged"
-        case .move: return "Moved"
-        case .wait(let ms): return "Waited \(ms) ms"
-        case .say(let t): return "Said \"\(t)\""
-        case .done(let t): return t.isEmpty ? "Done" : t
-        case .inspect: return "Looked closer"
-        case .pressElement: return "Pressed"
-        case .typeElement(_, let t): return "Typed \"\(t)\""
-        case .focusElement: return "Focused"
-        case .open(let name): return "Opened \(name)"
-        case .pointAt(_, _, let l), .pointElement(_, let l): return l.isEmpty ? "Pointed" : "Pointed at \"\(l)\""
+        case .type(let t): return trf("Typed \"%@\"", t)
+        case .click: return tr("Clicked")
+        case .double: return tr("Double-clicked")
+        case .press(let k): return trf("Pressed %@", k.joined(separator: "+"))
+        case .scroll: return tr("Scrolled")
+        case .drag: return tr("Dragged")
+        case .move: return tr("Moved")
+        case .wait(let ms): return trf("Waited %@ ms", "\(ms)")
+        case .say(let t): return trf("Said \"%@\"", t)
+        case .done(let t): return t.isEmpty ? tr("Done") : t
+        case .inspect: return tr("Looked closer")
+        case .pressElement: return tr("Pressed")
+        case .typeElement(_, let t): return trf("Typed \"%@\"", t)
+        case .focusElement: return tr("Focused")
+        case .open(let name): return trf("Opened %@", name)
+        case .pointAt(_, _, let l), .pointElement(_, let l):
+            return l.isEmpty ? tr("Pointed") : trf("Pointed at \"%@\"", l)
         case .draw(let d): return DrawWords.done(d)
-        case .clearInk: return "Cleared the drawings"
+        case .clearInk: return tr("Cleared the drawings")
         default: return line
         }
     }

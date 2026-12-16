@@ -142,6 +142,31 @@ public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
     public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
 
+    public struct Choice: Equatable, Sendable, Identifiable {
+        public let vendor: String
+        public let name: String
+        public let defaultModel: String
+        public let keyAccount: String
+        public var id: String { vendor }
+        public var defaultSpec: String { "\(vendor):\(defaultModel)" }
+    }
+
+    /// Only protocols with a real backend are offered. A generic
+    /// OpenAI-compatible chat endpoint is not a realtime speech protocol.
+    public static let appChoices: [Choice] = [
+        Choice(vendor: "gemini-live", name: "Gemini Live", defaultModel: "gemini-4-live", keyAccount: "GEMINI_API_KEY"),
+        Choice(vendor: "openai-realtime", name: "OpenAI Realtime", defaultModel: "gpt-realtime", keyAccount: "OPENAI_API_KEY"),
+    ]
+
+    public static func choice(for spec: String?) -> Choice {
+        let vendor = spec?.split(separator: ":").first.map { $0.lowercased() }
+        return appChoices.first { $0.vendor == vendor } ?? appChoices[0]
+    }
+
+    public static func keyAccount(for spec: String?) -> String {
+        choice(for: spec).keyAccount
+    }
+
     /// `spec` when the app may use it, else the default.
     public static func forApp(_ spec: String?) -> String {
         guard let s = spec, let vendor = s.split(separator: ":").first.map(String.init),

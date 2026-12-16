@@ -8,10 +8,14 @@ import Testing
         #expect(BrainLaunch.spec(provider: "OpenRouter", model: "google/gemini-3.1-flash-lite") == "openrouter:google/gemini-3.1-flash-lite")
         #expect(BrainLaunch.spec(provider: "Anthropic", model: "  ") == "anthropic:claude-haiku-5-5")
         #expect(BrainLaunch.spec(provider: "Local", model: "llava") == "ollama:llava")
+        #expect(BrainLaunch.spec(provider: "Custom", model: "Qwen/Qwen3-VL-32B-Instruct")
+            == "openai-compatible:Qwen/Qwen3-VL-32B-Instruct")
+        #expect(BrainLaunch.provider(named: "Custom").isCustom)
+        #expect(!BrainLaunch.provider(named: "Custom").requiresKey)  // local compatible servers may be keyless
         #expect(BrainLaunch.spec(provider: "Demo", model: "") == "fake:demo")
         #expect(BrainLaunch.spec(provider: "openai", model: "gpt-6-luna") == "openai:gpt-6-luna")
         #expect(BrainLaunch.keyAccounts == ["OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY",
-                                            "DEEPSEEK_API_KEY"])
+                                            "DEEPSEEK_API_KEY", "OPENAI_COMPATIBLE_API_KEY"])
         #expect(BrainLaunch.spec(provider: "DeepSeek", model: "") == "deepseek:deepseek-flash")
         #expect(BrainLaunch.provider(named: "Demo").keyAccount == nil)
     }
@@ -33,6 +37,11 @@ import Testing
         #expect(env["FREEFALL_APP_KEYS"] == "OPENROUTER_API_KEY")
         #expect(env["FREEFALL_EXIT_WITH_APP"] == "1" && env["PYTHONUNBUFFERED"] == "1" && env["PATH"] == "/usr/bin")
         #expect(BrainLaunch.childEnvironment(base: [:], keys: [:])["FREEFALL_APP_KEYS"] == "")
+        let custom = BrainLaunch.childEnvironment(
+            base: [:], keys: ["OPENAI_COMPATIBLE_API_KEY": "secret"],
+            providerEnvironment: ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "https://api.siliconflow.cn/v1"])
+        #expect(custom["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"] == "https://api.siliconflow.cn/v1")
+        #expect(custom["OPENAI_COMPATIBLE_API_KEY"] == "secret")
     }
 
     @Test func keyFingerprintChangesWithTheKey() {

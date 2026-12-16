@@ -43,10 +43,23 @@ public enum Disclosure {
 
     /// The planner's recipient as people read it: "OpenAI", or for a router
     /// that passes the request on, "OpenRouter (Google model)".
-    public static func plannerName(provider: String, model: String?) -> String? {
-        guard let company = company(vendor: BrainLaunch.provider(named: provider).vendor) else { return nil }
+    public static func plannerName(provider: String, model: String?, baseURL: String? = nil) -> String? {
+        let p = BrainLaunch.provider(named: provider)
+        if p.isCustom { return customServer(baseURL: baseURL) }
+        guard let company = company(vendor: p.vendor) else { return nil }
         guard let model, let routed = modelCompany(model), routed != company else { return company }
         return "\(company) (\(routed) model)"
+    }
+
+    /// A custom OpenAI-compatible server is local only on a literal loopback
+    /// address. Otherwise name its host in the consent screen instead of
+    /// pretending that a custom endpoint is automatically private.
+    public static func customServer(baseURL: String?) -> String? {
+        guard let raw = baseURL?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return "Custom model provider"
+        }
+        guard let host = URL(string: raw)?.host, !host.isEmpty else { return "Custom model provider" }
+        return isLoopback(host: host) ? nil : "Custom server at \(host)"
     }
 
     /// Who receives data while Freefall runs: the planner's company (with the
@@ -60,10 +73,11 @@ public enum Disclosure {
     /// goes to the Live model's company and it is not named. OpenAI stays
     /// named with its key saved: the safety check still uses it.
     public static func recipients(provider: String, model: String? = nil, liveProvider: String?, openAIKey: Bool,
-                                  localBaseURL: String? = nil, voiceLocal: Bool = false) -> [String] {
+                                  localBaseURL: String? = nil, customBaseURL: String? = nil,
+                                  voiceLocal: Bool = false) -> [String] {
         var out: [String] = []
         func add(_ name: String?) { if let name, !out.contains(name) { out.append(name) } }
-        add(plannerName(provider: provider, model: model))
+        add(plannerName(provider: provider, model: model, baseURL: customBaseURL))
         if BrainLaunch.provider(named: provider).vendor == "ollama" { add(localServer(baseURL: localBaseURL)) }
         if !voiceLocal, let live = liveProvider, let vendor = live.split(separator: ":").first {
             add(company(vendor: String(vendor)))
@@ -125,7 +139,7 @@ public enum Disclosure {
         switch names.count {
         case 0: return ""
         case 1: return names[0]
-        default: return names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]
+        default: return names.dropLast().joined(separator: tr(", ")) + tr(" and ") + names[names.count - 1]
         }
     }
 
@@ -134,37 +148,42 @@ public enum Disclosure {
     /// With memory on (the default) it also says what memory sends.
     public static func firstRun(recipients: [String], voiceLocal: Bool = false, memoryOn: Bool = false) -> String {
         guard !recipients.isEmpty else {
-            let base = "Freefall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running."
+            let base = tr("Freefall reads your screen, your voice and the text of the app you are using on this Mac only, while it is running.")
             return memoryOn ? base + " " + memoryLocal : base
         }
         let base = voiceLocal
-            ? "Freefall sends your screen and the text of the app you are using to \(list(recipients)), while it is running. Your voice stays on this Mac."
-            : "Freefall sends your screen, your voice and the text of the app you are using to \(list(recipients)), while it is running."
+            ? trf("Freefall sends your screen and the text of the app you are using to %@, while it is running. Your voice stays on this Mac.", list(recipients))
+            : trf("Freefall sends your screen, your voice and the text of the app you are using to %@, while it is running.", list(recipients))
         return memoryOn ? base + " " + memorySent : base
     }
 
-    static let voiceStays = "; your voice stays on this Mac"
+    static var voiceStays: String { tr("; your voice stays on this Mac") }
 
     /// Who receives per-app notes: the planner only (they go into its prompt),
     /// named as in `recipients`; for the Local model, its server when that is
     /// not on this Mac. nil: they stay on this Mac.
-    public static func notesRecipient(provider: String, model: String?, localBaseURL: String?) -> String? {
+    public static func notesRecipient(provider: String, model: String?, localBaseURL: String?,
+                                      customBaseURL: String? = nil) -> String? {
         if BrainLaunch.provider(named: provider).vendor == "ollama" { return localServer(baseURL: localBaseURL) }
-        return plannerName(provider: provider, model: model)
+        return plannerName(provider: provider, model: model, baseURL: customBaseURL)
     }
 
     /// Per-app notes (Settings > Privacy), in "What leaves your Mac" and the notes section.
     public static func appNotesLine(recipient: String?) -> String {
         guard let recipient else {
-            return "Notes for one app stay on this Mac: the model you picked runs here."
+            return tr("Notes for one app stay on this Mac: the model you picked runs here.")
         }
-        return "Notes for one app go to \(recipient) with requests while that app is the one Freefall works in or the one in front."
+        return trf("Notes for one app go to %@ with requests while that app is the one Freefall works in or the one in front.", recipient)
     }
 
     /// Memory (Settings > Privacy), when the model is remote.
-    public static let memorySent = "Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this Mac in ~/.freefall."
+    public static var memorySent: String {
+        tr("Memory is on: your requests also carry a short list of your recent tasks and stated preferences, kept only on this Mac in ~/.freefall.")
+    }
     /// Memory with a model on this Mac: nothing leaves it.
-    public static let memoryLocal = "Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.freefall."
+    public static var memoryLocal: String {
+        tr("Memory is on: your recent tasks and stated preferences stay on this Mac in ~/.freefall.")
+    }
 
     /// The first-run screen for the current setup. The Live model's company
     /// is named only while Live is on: with Live off nothing goes to it, so
@@ -219,11 +238,13 @@ public enum Disclosure {
 
     /// The extra line when the disclosure is shown again: who is new.
     public static func newRecipientsLine(_ new: [String]) -> String? {
-        new.isEmpty ? nil : "New since you last agreed: \(list(new))."
+        new.isEmpty ? nil : trf("New since you last agreed: %@.", list(new))
     }
 
     /// The line under it, next to the Private mode link.
-    public static let privateModeHint = "Private mode sends only the windows of one app you pick."
+    public static var privateModeHint: String {
+        tr("Private mode sends only the windows of one app you pick.")
+    }
 
     /// The menu-bar line. While Freefall works on something (a task, push to
     /// talk, Live): "Screen → OpenAI", "Safari → OpenAI, Google". While idle
@@ -231,10 +252,10 @@ public enum Disclosure {
     /// OpenAI when you ask".
     public static func menuBarTitle(capture: CaptureMode, targetApp: String?, recipients: [String], active: Bool = true) -> String {
         let app = targetApp.flatMap { $0.isEmpty ? nil : $0 }
-        if capture == .app && app == nil { return "Private: no app picked" }
-        if recipients.isEmpty { return "Stays on this Mac" }
-        guard active else { return "Shared with \(list(recipients)) when you ask" }
-        return "\(capture == .screen ? "Screen" : app ?? "") → \(recipients.joined(separator: ", "))"
+        if capture == .app && app == nil { return tr("Private: no app picked") }
+        if recipients.isEmpty { return tr("Stays on this Mac") }
+        guard active else { return trf("Shared with %@ when you ask", list(recipients)) }
+        return "\(capture == .screen ? tr("Screen") : app ?? "") → \(recipients.joined(separator: ", "))"
     }
 
     /// The indicator sentence (tooltip, popover, Settings): what is sent, and
@@ -244,18 +265,18 @@ public enum Disclosure {
         let stays = voiceLocal ? voiceStays : ""
         switch capture {
         case .screen:
-            if recipients.isEmpty { return "Your screen, voice and app text stay on this Mac" }
+            if recipients.isEmpty { return tr("Your screen, voice and app text stay on this Mac") }
             if voiceLocal {
-                return active ? "Sending your screen and app text to \(list(recipients))\(stays)"
-                    : "Shared with \(list(recipients)) when you ask: your screen and app text\(stays)"
+                return active ? trf("Sending your screen and app text to %@", list(recipients)) + stays
+                    : trf("Shared with %@ when you ask: your screen and app text", list(recipients)) + stays
             }
-            return active ? "Sending your screen, voice and app text to \(list(recipients))"
-                : "Shared with \(list(recipients)) when you ask: your screen, voice and app text"
+            return active ? trf("Sending your screen, voice and app text to %@", list(recipients))
+                : trf("Shared with %@ when you ask: your screen, voice and app text", list(recipients))
         case .app:
-            guard let app = targetApp, !app.isEmpty else { return "Private mode: pick an app to share in Settings" }
-            if recipients.isEmpty { return "Private: only \(app), and it stays on this Mac" }
-            return active ? "Private: sending only \(app) to \(list(recipients))\(stays)"
-                : "Private: \(app) only, shared with \(list(recipients)) when you ask\(stays)"
+            guard let app = targetApp, !app.isEmpty else { return tr("Private mode: pick an app to share in Settings") }
+            if recipients.isEmpty { return trf("Private: only %@, and it stays on this Mac", app) }
+            return active ? trf("Private: sending only %@ to %@", app, list(recipients)) + stays
+                : trf("Private: %@ only, shared with %@ when you ask", app, list(recipients)) + stays
         }
     }
 }

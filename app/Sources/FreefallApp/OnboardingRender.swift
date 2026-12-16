@@ -65,6 +65,13 @@ enum OnboardingRender {
         Shot(name: "1-agent-checking", step: .agent) { s in
             s.agentAccounts = Dictionary(uniqueKeysWithValues: AgentCLI.allCases.map { ($0, AgentAccount.checking) })
         },
+        Shot(name: "1-agent-custom-zh", step: .agent, manualOpen: true) { s in
+            s.agentAccounts = accounts([])
+            s.provider = "Custom"
+            s.model = "Qwen/Qwen3-VL-32B-Instruct"
+            s.customBaseURL = "https://api.siliconflow.cn/v1"
+            s.appLanguage = .simplifiedChinese
+        },
         Shot(name: "1-share", step: .share),
         Shot(name: "1-share-private", step: .share) { s in s.captureMode = .app; s.privateApp = "Safari" },
         Shot(name: "2-permissions", step: .permissions),
@@ -85,6 +92,7 @@ enum OnboardingRender {
     /// A fresh state shaped like a first launch: OpenAI picked, no key, Live
     /// off, consent given (so the later steps show their normal state).
     static func reset(_ s: AppState) {
+        s.appLanguage = .english  // existing upstream screenshots stay comparable
         s.keyIsSaved = { _ in false }  // a first launch: no key saved, no Keychain read
         s.provider = "OpenAI"
         s.model = "gpt-6-luna"

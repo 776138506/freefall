@@ -22,7 +22,7 @@ struct ShortcutRecorder: View {
                 Keycap(text: recording ? "Press keys" : current?.display ?? "None")
                 Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }
                 if clearable, current != nil, !recording {
-                    Button("Remove") {
+                    Button(tr("Remove")) {
                         problem = nil
                         onSet(nil)
                     }

@@ -11,7 +11,11 @@ import Testing
         for p in BrainLaunch.providers where p.keyAccount != nil {
             let r = try #require(KeyCheck.request(provider: p.name, key: " sk-test \n"), "\(p.name) has no check")
             #expect(r.httpMethod == "GET")
-            #expect(r.url?.scheme == "https")
+            if p.isCustom {
+                #expect(r.url?.scheme == "http" && r.url?.host == "localhost")  // keyless-compatible local default
+            } else {
+                #expect(r.url?.scheme == "https")
+            }
             #expect(r.httpBody == nil)  // no prompt, no screenshot
             #expect(!(r.url?.absoluteString.contains("sk-test") ?? true), "\(p.name): key in the URL")
             let headers = r.allHTTPHeaderFields ?? [:]
@@ -68,6 +72,19 @@ import Testing
         // The default URL written out is not "custom": a 404 stays unreachable.
         #expect(await check("https://api.openai.com/v1", 404) == .unreachable)
         #expect(await check("", 404) == .unreachable)
+    }
+
+    @Test func customOpenAICompatibleProviderChecksItsOwnBaseURL() async {
+        var request: URLRequest?
+        let verdict = await KeyCheck.check(provider: "Custom", key: " domestic-key ",
+                                           baseURL: "https://api.siliconflow.cn/v1/") { r in
+            request = r
+            return 200
+        }
+        #expect(verdict == .valid)
+        #expect(request?.url?.absoluteString == "https://api.siliconflow.cn/v1/models")
+        #expect(request?.value(forHTTPHeaderField: "Authorization") == "Bearer domestic-key")
+        #expect(KeyCheck.vendor(provider: "Custom") == "openai-compatible")
     }
 
     @Test func aBaseURLTheBrainWouldRefuseNeverGetsTheKey() async {
