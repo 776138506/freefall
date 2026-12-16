@@ -160,10 +160,26 @@ final class AppState: ObservableObject {
     }
     @Published var brainURL: String { didSet { defaults.set(brainURL, forKey: "brainURL") } }
     @Published var provider: String { didSet { defaults.set(provider, forKey: "provider") } }
-    @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+    @Published var model: String {
+        didSet {
+            defaults.set(model, forKey: "model")
+            if BrainLaunch.provider(named: provider).isCustom { syncCustomProfile() }
+        }
+    }
     /// OpenAI-compatible service used by the Custom provider. The API key is
     /// separate and stays in the Keychain; this URL is not a secret.
-    @Published var customBaseURL: String { didSet { defaults.set(customBaseURL, forKey: "customBaseURL") } }
+    @Published var customBaseURL: String {
+        didSet {
+            defaults.set(customBaseURL, forKey: "customBaseURL")
+            syncCustomProfile()
+        }
+    }
+    @Published var customProfiles: [ModelProfile] {
+        didSet { ModelProfileStore.save(customProfiles, to: defaults) }
+    }
+    @Published var activeCustomProfileID: String {
+        didSet { defaults.set(activeCustomProfileID, forKey: ModelProfileStore.activeKey) }
+    }
     @Published var driveConsent: Bool { didSet { defaults.set(driveConsent, forKey: "driveConsent"); if !driveConsent && mode == .drive { mode = .background } } }
     /// Ask before sending, deleting, paying or entering credentials (default
     /// on). Off: Freefall never asks. Sent to the brain in session.create.
@@ -340,6 +356,9 @@ final class AppState: ObservableObject {
     @Published var liveProvider: String { didSet { defaults.set(liveProvider, forKey: "liveProvider") } }
     /// One line about the brain: who runs it, or what went wrong, in plain words.
     @Published var brainNote: String?
+    /// Permission repair is deliberately not persisted: it is an action result.
+    @Published var permissionRepairNote: String?
+    @Published var permissionRepairRunning = false
     /// "Use my ChatGPT plan": is the user's Codex CLI there and signed in (category only).
     @Published var chatgptSignIn: ChatGPTPlan.SignIn = .unchecked
     /// Onboarding's "Signed in on this Mac": each agent CLI's own status check (category only).
@@ -400,9 +419,28 @@ final class AppState: ObservableObject {
         }
         mode = InputMode(rawValue: d.string(forKey: "mode") ?? "") ?? .background
         brainURL = d.string(forKey: "brainURL") ?? Freefall.defaultBrainURL
-        provider = d.string(forKey: "provider") ?? "OpenAI"
-        model = d.string(forKey: "model") ?? "gpt-6-luna"
-        customBaseURL = d.string(forKey: "customBaseURL") ?? ""
+        let initialProvider = d.string(forKey: "provider") ?? "OpenAI"
+        let initialModel = d.string(forKey: "model") ?? "gpt-6-luna"
+        let initialCustomBaseURL = d.string(forKey: "customBaseURL") ?? ""
+        provider = initialProvider
+        model = initialModel
+        customBaseURL = initialCustomBaseURL
+        var loadedProfiles = ModelProfileStore.load(d)
+        if loadedProfiles.isEmpty {
+            // Migrate the first custom UI without dropping what the user typed.
+            loadedProfiles = [ModelProfile(name: "Custom 1", baseURL: initialCustomBaseURL,
+                                           model: initialProvider == BrainLaunch.customProviderName ? initialModel : "")]
+        }
+        customProfiles = loadedProfiles
+        let storedProfile = d.string(forKey: ModelProfileStore.activeKey) ?? ""
+        let selectedProfileID = loadedProfiles.contains(where: { $0.id == storedProfile })
+            ? storedProfile : loadedProfiles[0].id
+        activeCustomProfileID = selectedProfileID
+        if initialProvider == BrainLaunch.customProviderName,
+           let profile = loadedProfiles.first(where: { $0.id == selectedProfileID }) {
+            model = profile.model
+            customBaseURL = profile.baseURL
+        }
         driveConsent = d.bool(forKey: "driveConsent")
         confirmRisky = d.object(forKey: "confirmRisky") as? Bool ?? true
         let storedCountdown = d.object(forKey: "countdown") as? Int ?? 3
@@ -454,6 +492,42 @@ final class AppState: ObservableObject {
     static var keyboardSources: Int {
         SystemShortcuts.keyboardSources(
             UserDefaults(suiteName: "com.apple.HIToolbox")?.array(forKey: "AppleEnabledInputSources") as? [[String: Any]])
+    }
+
+    var activeCustomProfile: ModelProfile? {
+        customProfiles.first { $0.id == activeCustomProfileID }
+    }
+
+    func syncCustomProfile() {
+        guard provider == BrainLaunch.customProviderName,
+              let index = customProfiles.firstIndex(where: { $0.id == activeCustomProfileID }) else { return }
+        var profile = customProfiles[index]
+        guard profile.baseURL != customBaseURL || profile.model != model else { return }
+        profile.baseURL = customBaseURL
+        profile.model = model
+        customProfiles[index] = profile
+    }
+
+    func selectCustomProfile(_ id: String) {
+        guard let profile = customProfiles.first(where: { $0.id == id }) else { return }
+        activeCustomProfileID = id
+        provider = BrainLaunch.customProviderName
+        customBaseURL = profile.baseURL
+        model = profile.model
+        applyBrainSettings()
+    }
+
+    @discardableResult
+    func newCustomProfile() -> String {
+        let profile = ModelProfile(name: "Custom \(customProfiles.count + 1)")
+        customProfiles.append(profile)
+        selectCustomProfile(profile.id)
+        return profile.id
+    }
+
+    func renameActiveCustomProfile(_ name: String) {
+        guard let index = customProfiles.firstIndex(where: { $0.id == activeCustomProfileID }) else { return }
+        customProfiles[index].name = name
     }
 
     var providerSpec: String { BrainLaunch.spec(provider: provider, model: model) }
@@ -586,7 +660,19 @@ final class AppState: ObservableObject {
     /// of that process only: the selected provider's, the Live model's, and
     /// OpenAI's (speech-to-text, safety checker). Read only for our own brain.
     var keyAccountsForBrain: [String] {
-        BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        let accounts = BrainLaunch.brainKeyAccounts(provider: provider, liveProvider: LiveProviders.forApp(liveProvider))
+        guard provider == BrainLaunch.customProviderName, let profile = activeCustomProfile else { return accounts }
+        return accounts.map { $0 == "OPENAI_COMPATIBLE_API_KEY" ? profile.keyAccount : $0 }
+    }
+
+    func brainKeys(read: ([String]) -> [String: String]) -> [String: String] {
+        let accounts = keyAccountsForBrain
+        var values = read(accounts)
+        if provider == BrainLaunch.customProviderName, let profile = activeCustomProfile {
+            values["OPENAI_COMPATIBLE_API_KEY"] = values[profile.keyAccount]
+            values.removeValue(forKey: profile.keyAccount)
+        }
+        return values
     }
 
     /// What to say when the app uses a brain it did not start.
@@ -693,7 +779,7 @@ final class AppState: ObservableObject {
         let read = self.brainKeys
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
                           providerEnvironment: self.brainProviderEnvironment,
-                          keys: { read(accounts) }, done: done)
+                          keys: { self.brainKeys(read: read) }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -703,6 +789,32 @@ final class AppState: ObservableObject {
         guard live else { return }
         endLive(notify: false)
         overlay.model.showError(tr("No brain to talk to: Live is off"))
+    }
+
+    /// Reset only Freefall's TCC records after a signature-changing replacement.
+    /// Nothing is relaunched automatically: the user chooses when to quit.
+    func repairPermissions(run: @escaping PermissionRepair.Runner = PermissionRepair.runService) {
+        guard !permissionRepairRunning else { return }
+        permissionRepairRunning = true
+        permissionRepairNote = nil
+        DispatchQueue.global().async { [self] in
+            let failed = PermissionRepair.reset(run: run)
+            DispatchQueue.main.async {
+                self.permissionRepairRunning = false
+                self.permissionRepairNote = failed.isEmpty
+                    ? tr("Freefall permissions were reset. Quit and reopen Freefall, then allow Screen Recording, Accessibility and Microphone again.")
+                    : trf("Some permissions could not be reset: %@", failed.joined(separator: "; "))
+            }
+        }
+    }
+
+    /// Explicit Settings action: stop our brain and reconnect. For an external
+    /// brain this is a reconnect only; its process and keys remain its own.
+    func restartBrain() {
+        DispatchQueue.global().async { [self] in
+            brain.stop()
+            DispatchQueue.main.async { self.connect() }
+        }
     }
 
     /// A key or the model changed: restart the brain we started so it picks them up.
@@ -735,7 +847,12 @@ final class AppState: ObservableObject {
             useDemoModel()
         } else {
             provider = name
-            model = BrainLaunch.provider(named: name).defaultModel
+            if name == BrainLaunch.customProviderName, let profile = activeCustomProfile {
+                customBaseURL = profile.baseURL
+                model = profile.model
+            } else {
+                model = BrainLaunch.provider(named: name).defaultModel
+            }
         }
         applyBrainSettings()
     }

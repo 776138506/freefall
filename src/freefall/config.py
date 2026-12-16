@@ -34,6 +34,7 @@ DEFAULT_KEY_ENVS: dict[str, list[str]] = {
     "deepgram": ["DEEPGRAM_API_KEY"],
     "typesafe": ["TYPESAFE_API_KEY"],
     "dashscope": ["DASHSCOPE_API_KEY"],
+    "moss": ["MOSS_API_KEY"],
     # Bearer key of a dexter-server started with DEXTER_SERVER_KEY (optional).
     "dexter": ["FREEFALL_DEXTER_KEY"],
 }
@@ -52,6 +53,7 @@ DEFAULT_BASE_URLS: dict[str, str] = {
     # Local Whisper server for speech-to-text (README: Voice that stays on your Mac). Loopback only:
     # audio/stt.py refuses any other host.
     "whisper-local": "http://127.0.0.1:8178/v1",
+    "moss": "https://api.mosi.cn/v1",
 }
 
 FREEFALL_ENVS = {

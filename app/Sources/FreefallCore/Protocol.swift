@@ -140,7 +140,8 @@ public struct SessionCreate: Codable, Equatable, Sendable {
 /// the offline fake stay reachable from `freefall-client` for development only.
 public enum LiveProviders {
     public static let appDefault = "gemini-live:gemini-4-live"
-    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai"]
+    public static let appVendors: Set<String> = ["gemini-live", "gemini", "openai-realtime", "realtime", "openai",
+                                                   "moss", "moss-live"]
 
     public struct Choice: Equatable, Sendable, Identifiable {
         public let vendor: String
@@ -156,6 +157,7 @@ public enum LiveProviders {
     public static let appChoices: [Choice] = [
         Choice(vendor: "gemini-live", name: "Gemini Live", defaultModel: "gemini-4-live", keyAccount: "GEMINI_API_KEY"),
         Choice(vendor: "openai-realtime", name: "OpenAI Realtime", defaultModel: "gpt-realtime", keyAccount: "OPENAI_API_KEY"),
+        Choice(vendor: "moss-live", name: "MOSS Live", defaultModel: "moss-live-1.1", keyAccount: "MOSS_API_KEY"),
     ]
 
     public static func choice(for spec: String?) -> Choice {

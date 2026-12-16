@@ -67,7 +67,12 @@ public enum BrainLaunch {
     ]
 
     /// Every Keychain account the app can store (Settings > Models > API keys).
-    public static var keyAccounts: [String] { providers.compactMap(\.keyAccount) }
+    public static var keyAccounts: [String] {
+        var accounts = providers.compactMap(\.keyAccount)
+        // Live-only providers still need a Keychain entry in Settings.
+        if !accounts.contains("MOSS_API_KEY") { accounts.append("MOSS_API_KEY") }
+        return accounts
+    }
 
     /// The accounts handed to the brain the app starts: the selected
     /// provider's key, the Live model's key, and the OpenAI key, which the
@@ -78,7 +83,7 @@ public enum BrainLaunch {
         let liveVendor = liveProvider.split(separator: ":").first.map { $0.lowercased() } ?? ""
         let liveKey = ["gemini-live": "GEMINI_API_KEY", "gemini": "GEMINI_API_KEY",
                        "openai-realtime": "OPENAI_API_KEY", "realtime": "OPENAI_API_KEY",
-                       "openai": "OPENAI_API_KEY"][liveVendor]
+                       "openai": "OPENAI_API_KEY", "moss": "MOSS_API_KEY", "moss-live": "MOSS_API_KEY"][liveVendor]
         var out: [String] = []
         for a in [provider(named: name).keyAccount, liveKey, "OPENAI_API_KEY"].compactMap({ $0 }) where !out.contains(a) {
             out.append(a)

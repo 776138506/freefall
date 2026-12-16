@@ -18,7 +18,10 @@ extension OnboardingView {
     ]
 
     var chosen: BrainLaunch.Provider { BrainLaunch.provider(named: state.provider) }
-    var keyPresent: Bool { chosen.keyAccount.map { state.keyIsSaved($0) } ?? false }
+    var selectedKeyAccount: String? {
+        chosen.isCustom ? state.activeCustomProfile?.keyAccount : chosen.keyAccount
+    }
+    var keyPresent: Bool { selectedKeyAccount.map { state.keyIsSaved($0) } ?? false }
     var hasKey: Bool { chosen.keyAccount.map { _ in !chosen.requiresKey || keyPresent } ?? true }
 
     var checkingAccounts: Bool { state.agentAccounts.isEmpty || state.agentAccounts.values.contains(.checking) }
@@ -213,6 +216,25 @@ extension OnboardingView {
 
     var customBaseURLRow: some View {
         VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text(tr("Profile")).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                Group {
+                    if isStatic {
+                        OBFieldLook(text: state.activeCustomProfile?.name ?? "Custom 1", menu: true)
+                    } else {
+                        Picker(tr("Profile"), selection: Binding(get: { state.activeCustomProfileID },
+                                                                 set: { state.selectCustomProfile($0) })) {
+                            ForEach(state.customProfiles) { profile in Text(profile.name).tag(profile.id) }
+                        }
+                        .labelsHidden()
+                    }
+                }
+                .frame(maxWidth: 240)
+                .obControl(tr("Custom provider profile"), hint: tr("Restores the base URL, model and Keychain key belonging to one profile"))
+                Button(tr("New")) { _ = state.newCustomProfile() }
+                    .buttonStyle(OBSecondaryButton())
+                    .obControl(tr("New profile"), hint: tr("Creates a separate base URL, model and key slot"))
+            }
             Text(tr("Base URL")).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
             Group {
                 if isStatic {
@@ -231,7 +253,7 @@ extension OnboardingView {
     }
 
     @ViewBuilder var keyRow: some View {
-        if let account = chosen.keyAccount {
+        if let account = selectedKeyAccount {
             HStack(spacing: 10) {
                 if keyPresent && !keyDraft.replacing {
                     OBStatusTag(on: true, onText: keyCheck == .done(.notVerified)
@@ -277,7 +299,7 @@ extension OnboardingView {
                     .font(.callout).foregroundStyle(OB.ink)
             }
             Text(chosen.isCustom
-                 ? trf("Optional for a keyless local server. If used, the key is kept as %@ in your login Keychain.", account)
+                 ? tr("Optional for a keyless local server. This profile has its own key slot in your login Keychain.")
                  : trf("Get one at %@. Kept as %@ in your login Keychain.", chosen.keyHint, account))
                 .font(.callout).foregroundStyle(OB.ink2)
         }
@@ -305,7 +327,7 @@ extension OnboardingView {
     /// screenshot), then saves it. A refused key is not saved; with no answer
     /// the user may save it anyway.
     func checkAndSaveKey() {
-        guard chosen.keyAccount != nil, keyDraft.canSave, keyCheck != .checking else { return }
+        guard selectedKeyAccount != nil, keyDraft.canSave, keyCheck != .checking else { return }
         let provider = chosen.name, key = keyDraft.value
         keyCheck = .checking
         Task { @MainActor in
@@ -321,7 +343,7 @@ extension OnboardingView {
     }
 
     func saveKey() {
-        guard let account = chosen.keyAccount else { return }
+        guard let account = selectedKeyAccount else { return }
         if keyDraft.save(using: { KeychainStore.save($0, account: account) }) {
             state.keySaved(account: account)
         }

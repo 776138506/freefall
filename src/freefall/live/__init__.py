@@ -36,6 +36,8 @@ LIVE_VENDORS = {
     "qwen": "qwen",
     "qwen-omni": "qwen",
     "dashscope": "qwen",
+    "moss": "moss",
+    "moss-live": "moss",
     "fake": "fake",
 }
 

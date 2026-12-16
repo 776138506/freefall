@@ -44,4 +44,41 @@ import Testing
         #expect(s.defaults.string(forKey: "customBaseURL") == "https://api.siliconflow.cn/v1/")
         #expect(!s.brainProviderEnvironment.values.contains(where: { $0.contains("key") }))
     }
+
+    @Test func profileSwitchRestoresTheWholeConfigurationAndItsOwnKey() {
+        let s = state()
+        let first = s.activeCustomProfile!
+        let secondID = s.newCustomProfile()
+        s.customBaseURL = "https://api.mosi.cn/v1"
+        s.model = "moss-vl-1.0"
+        let second = s.activeCustomProfile!
+        #expect(second.keyAccount != first.keyAccount)
+
+        s.selectCustomProfile(first.id)
+        #expect(s.customBaseURL == "https://api.siliconflow.cn/v1/")
+        #expect(s.model == "Qwen/Qwen3-VL-32B-Instruct")
+        let keys = s.brainKeys(read: { accounts in
+            Dictionary(uniqueKeysWithValues: accounts.map { ($0, "synthetic-" + $0) })
+        })
+        #expect(keys["OPENAI_COMPATIBLE_API_KEY"] == "synthetic-" + first.keyAccount)
+        #expect(keys[first.keyAccount] == nil)
+
+        s.selectCustomProfile(secondID)
+        #expect(s.customBaseURL == "https://api.mosi.cn/v1" && s.model == "moss-vl-1.0")
+        let raw = s.defaults.data(forKey: ModelProfileStore.profilesKey)!
+        #expect(!String(decoding: raw, as: UTF8.self).contains("synthetic-"))
+    }
+
+    @Test func existingCustomSettingsMigrateToTheFirstProfile() {
+        let suite = "ai.freefall.tests.custom-migration.\(UUID().uuidString)"
+        let store = UserDefaults(suiteName: suite)!
+        store.set("Custom", forKey: "provider")
+        store.set("legacy-model", forKey: "model")
+        store.set("https://legacy.example/v1", forKey: "customBaseURL")
+        let s = AppState(store: store)
+        #expect(s.customProfiles.count == 1)
+        #expect(s.activeCustomProfile?.model == "legacy-model")
+        #expect(s.activeCustomProfile?.baseURL == "https://legacy.example/v1")
+        #expect(!s.activeCustomProfile!.keyAccount.isEmpty)
+    }
 }

@@ -168,6 +168,12 @@ struct SettingsView: View {
                     if case .unreachable = state.status { Button(tr("Retry")) { state.connect() } }
                 }
             }
+            HStack {
+                Button(tr("Restart brain")) { state.restartBrain() }
+                    .disabled(state.status == .connecting)
+                    .accessibilityHint(tr("Stops the brain this app started and reconnects. An external brain is only reconnected."))
+                Spacer()
+            }
             if let note = state.brainNote {
                 Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
             }
@@ -181,9 +187,7 @@ struct SettingsView: View {
             LabeledContent(tr("Provider and model")) {
                 HStack {
                     Picker("", selection: Binding(get: { state.provider }, set: { name in
-                        state.provider = name
-                        state.model = BrainLaunch.provider(named: name).defaultModel
-                        state.brainSettingsChanged()
+                        state.chooseModel(name)
                     })) {
                         ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
                     }.labelsHidden().frame(width: 110)
@@ -192,6 +196,46 @@ struct SettingsView: View {
                 }
             }
             if BrainLaunch.provider(named: state.provider).isCustom {
+                LabeledContent(tr("Profile")) {
+                    HStack {
+                        Picker(tr("Profile"), selection: Binding(get: { state.activeCustomProfileID }, set: { id in
+                            profileKeyDraft = KeychainDraft()
+                            state.selectCustomProfile(id)
+                        })) {
+                            ForEach(state.customProfiles) { profile in Text(profile.name).tag(profile.id) }
+                        }
+                        .labelsHidden().frame(width: 180)
+                        Button(tr("New")) { _ = state.newCustomProfile() }
+                    }
+                }
+                if let profile = state.activeCustomProfile {
+                    LabeledContent(tr("Profile name")) {
+                        TextField(tr("Profile name"), text: Binding(get: { profile.name }, set: { state.renameActiveCustomProfile($0) }))
+                            .textFieldStyle(.roundedBorder).frame(width: 220)
+                    }
+                    if state.keyIsSaved(profile.keyAccount) && !profileKeyDraft.replacing {
+                        LabeledContent(tr("Profile key")) {
+                            HStack {
+                                Text(tr("Saved for this profile")).foregroundStyle(P.ink2)
+                                Button(tr("Replace")) { profileKeyDraft.beginReplacement() }
+                            }
+                        }
+                    } else {
+                        LabeledContent(tr("Profile key")) {
+                            HStack {
+                                SecureField(tr("Paste the key"), text: $profileKeyDraft.value)
+                                Button(tr("Save")) {
+                                    if profileKeyDraft.save(using: { KeychainStore.save($0, account: profile.keyAccount) }) {
+                                        state.keySaved(account: profile.keyAccount)
+                                    }
+                                }.disabled(!profileKeyDraft.canSave)
+                            }
+                        }
+                    }
+                    if profileKeyDraft.saveFailed {
+                        Text(tr("Could not save to Keychain. Try again.")).foregroundStyle(.red)
+                    }
+                }
                 LabeledContent(tr("Base URL")) {
                     TextField(tr("https://provider.example/v1"), text: $state.customBaseURL)
                         .font(T.mono).textFieldStyle(.roundedBorder).frame(width: 280)
@@ -225,6 +269,7 @@ struct SettingsView: View {
 
     @ViewState var keyDraft = KeychainDraft()
     @ViewState var keyAccount = "OPENAI_API_KEY"
+    @ViewState var profileKeyDraft = KeychainDraft()
 
     var models: some View {
         Form {
@@ -340,6 +385,15 @@ struct SettingsView: View {
                     mic.refresh()
                 }
             }
+            Section(header: FormHeader(tr("Permission repair"))) {
+                Button(tr("Repair Freefall permissions")) { state.repairPermissions() }
+                    .disabled(state.permissionRepairRunning)
+                Text(tr("Use after replacing Freefall with a differently signed build. Resets only Freefall's Screen Recording, Accessibility and Microphone records; other apps are not affected. Quit and reopen Freefall afterwards."))
+                    .font(T.callout).foregroundStyle(P.ink2)
+                if let note = state.permissionRepairNote {
+                    Text(note).font(T.callout).foregroundStyle(P.ink).textSelection(.enabled)
+                }
+            }
         }
     }
 
@@ -351,10 +405,10 @@ struct SettingsView: View {
     }
 
     func permissionRow(_ name: String, _ ok: Bool, button: String = "Open", action: @escaping () -> Void) -> some View {
-        LabeledContent(name) {
+        LabeledContent(tr(name)) {
             HStack {
                 Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
-                Button(button, action: action)
+                Button(tr(button), action: action)
             }
         }
     }

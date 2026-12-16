@@ -43,7 +43,8 @@ import Testing
     }
 
     @Test func appOffersOnlySupportedRealtimeBackendsAndTheirKeys() {
-        #expect(LiveProviders.appChoices.map(\.vendor) == ["gemini-live", "openai-realtime"])
+        #expect(LiveProviders.appChoices.map(\.vendor) == ["gemini-live", "openai-realtime", "moss-live"])
+        #expect(LiveProviders.keyAccount(for: "moss-live:moss-live-1.1") == "MOSS_API_KEY")
         #expect(LiveProviders.choice(for: "openai-realtime:gpt-realtime").name == "OpenAI Realtime")
         #expect(LiveProviders.keyAccount(for: "openai-realtime:gpt-realtime") == "OPENAI_API_KEY")
         #expect(LiveProviders.keyAccount(for: "gemini-live:gemini-4-live") == "GEMINI_API_KEY")
